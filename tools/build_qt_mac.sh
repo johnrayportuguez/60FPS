@@ -37,8 +37,8 @@ make install
 # macdeployqt from qttools, built against this Qt so it deploys these (universal) plugins.
 TOOLS="$ROOT/third_party/qt5-src/qttools-everywhere-src-$VER"
 if [ -d "$TOOLS" ]; then
-    mkdir -p "$BUILD/macdeployqt" && cd "$BUILD/macdeployqt"
-    "$PREFIX/bin/qmake" "$TOOLS/src/macdeployqt/macdeployqt/macdeployqt.pro"
+    mkdir -p "$BUILD-macdeployqt" && cd "$BUILD-macdeployqt"  # outside $BUILD: its .qmake.cache points at qtbase
+    "$PREFIX/bin/qmake" "$TOOLS/src/macdeployqt/macdeployqt/macdeployqt.pro" CONFIG+=sdk_no_version_check -after "DESTDIR=$PWD"
     make -j"$JOBS"
     cp macdeployqt "$PREFIX/bin/"
 fi

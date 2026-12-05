@@ -14,8 +14,9 @@ click-through overlay on top of the player. Design and measurements: [docs/bench
   10.15–11 still needs the ncnn motion path (Core ML mlprogram needs macOS 12).
 - ✅ Menu-bar app `60FPS.app` (Qt 5.15): window picker, interpolation toggle (menu or ⌃⌥F from anywhere),
   motion-quality presets, live status (source → output fps, motion time), settings remembered.
-- ✅ Unsigned Mac installer: `tools/package_mac.sh` → `dist/60FPS-<version>-mac-<arch>.dmg` (see below).
-- ⏳ Not started: Windows port and installer; signed/notarized Mac release; Catalina/Intel-compatible Qt build.
+- ✅ Unsigned universal Mac installer (Intel + Apple Silicon, macOS 10.15+): `tools/package_mac.sh` →
+  `dist/60FPS-<version>-mac-universal.dmg` (see below).
+- ⏳ In progress: Windows port and installer (branch `windows-port`). Not started: signed/notarized Mac release.
 
 ## Build (macOS)
 
@@ -34,17 +35,19 @@ because macOS ties the permission to the code signature.
 ## Mac installer (.dmg)
 
 ```bash
-cmake --build build --target SixtyFPS && tools/package_mac.sh
+tools/build_qt_mac.sh                     # once: universal Qt 5.15 for 10.15+ -> third_party/qt5-mac
+cmake -S . -B build-universal -DCMAKE_PREFIX_PATH=$PWD/third_party/qt5-mac "-DSIXTYFPS_APP_ARCHS=arm64;x86_64"
+cmake --build build-universal --target SixtyFPS && tools/package_mac.sh
 ```
 
-This makes `dist/60FPS-<version>-mac-<arch>.dmg`. Open it and drag 60FPS into Applications. The app has an
+This makes `dist/60FPS-<version>-mac-universal.dmg`. Without `third_party/qt5-mac`, the script falls back to
+`build/60FPS.app` with Homebrew's Qt, which only runs on this Mac's architecture and macOS. Open it and drag 60FPS into Applications. The app has an
 ad-hoc signature only, so on first launch right-click it and choose **Open** (or allow it in System Settings ›
 Privacy & Security). After that, grant Screen Recording.
 
 Current limits:
-- The DMG runs only on the architecture and macOS version that the bundled Qt was built for. Homebrew's
-  Qt means Apple Silicon on this Mac's OS.
-- Catalina/Intel builds need a universal Qt 5.15 built with a 10.15 target, passed as `QT_DIR=… tools/package_mac.sh`.
+- On macOS 10.15–11 the app runs but shows frames without interpolation until the ncnn motion path is added
+  (the Core ML model needs macOS 12).
 - A Gatekeeper-clean release needs `SIGN_ID="Developer ID Application: …"`, then notarization
   (`xcrun notarytool submit … --wait` and `xcrun stapler staple`).
 
