@@ -65,6 +65,14 @@ fi
 EXTRA=()
 [ "$SIGN_ID" != "-" ] && EXTRA=(--options runtime --timestamp)
 codesign --force --deep --sign "$SIGN_ID" ${EXTRA[@]+"${EXTRA[@]}"} "$STAGE/60FPS.app"
+if [ "$SIGN_ID" = "-" ]; then
+    # An ad-hoc signature's default identity is the code hash, so every build looks like a new app
+    # and macOS asks for Screen Recording again (System Settings may still show the old switch as
+    # on). Give the app a stable designated requirement: its bundle identifier. Developer ID builds
+    # get a certificate-based requirement automatically.
+    codesign --force --sign - -r='designated => identifier "app.sixtyfps.SixtyFPS"' "$STAGE/60FPS.app"
+fi
+codesign --verify -R='identifier "app.sixtyfps.SixtyFPS"' "$STAGE/60FPS.app"
 codesign --verify --deep --strict "$STAGE/60FPS.app"
 
 # Smoke test: the platform plugin must load from the bundle alone (Homebrew paths hidden via an empty QT_PLUGIN_PATH).

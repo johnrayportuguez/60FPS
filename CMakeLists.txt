@@ -66,7 +66,8 @@ add_custom_target(rife_shaders DEPENDS ${RIFE_SHADER_HEADERS})
 add_library(sixtyfps_core STATIC
     ${RIFE_DIR}/rife.cpp
     ${RIFE_DIR}/warp.cpp
-    core/Interpolator.cpp)
+    core/Interpolator.cpp
+    core/FlowNet.cpp)
 add_dependencies(sixtyfps_core rife_shaders)
 target_include_directories(sixtyfps_core
     PUBLIC core
@@ -77,6 +78,11 @@ target_link_libraries(sixtyfps_core PUBLIC ncnn)
 add_executable(sixtyfps_bench core/Benchmark.cpp)
 target_include_directories(sixtyfps_bench PRIVATE ${RIFE_DIR})
 target_link_libraries(sixtyfps_bench PRIVATE sixtyfps_core)
+
+# Hybrid motion path check: FlowNet + CPU warp vs full RIFE (see core/FlowTest.cpp).
+add_executable(sixtyfps_flowtest core/FlowTest.cpp)
+target_include_directories(sixtyfps_flowtest PRIVATE ${RIFE_DIR})
+target_link_libraries(sixtyfps_flowtest PRIVATE sixtyfps_core)
 
 # Ship models + Vulkan driver next to the binaries.
 set(RUNTIME_DIR $<TARGET_FILE_DIR:sixtyfps_bench>)
@@ -140,7 +146,12 @@ if(Qt5_FOUND AND APPLE)
         MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION})
     add_custom_command(TARGET SixtyFPS POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/models/coreml
-                $<TARGET_BUNDLE_CONTENT_DIR:SixtyFPS>/Resources/models/coreml)
+                $<TARGET_BUNDLE_CONTENT_DIR:SixtyFPS>/Resources/models/coreml
+        # Ad-hoc sign with a stable identity (the bundle id) so the Screen Recording permission
+        # survives rebuilds; the default ad-hoc identity is the code hash (see tools/package_mac.sh).
+        COMMAND codesign --force --sign - "-r=designated => identifier \"app.sixtyfps.SixtyFPS\""
+                $<TARGET_BUNDLE_DIR:SixtyFPS>
+        VERBATIM)
 elseif(NOT Qt5_FOUND)
     message(STATUS "Qt 5.15 not found: skipping the 60FPS desktop app (set CMAKE_PREFIX_PATH to your Qt)")
 endif()
