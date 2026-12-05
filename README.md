@@ -1,0 +1,82 @@
+# 60FPS
+
+Real-time AI frame interpolation for any video player window, on macOS 10.15+ and Windows 10+.
+It captures the player's window, estimates motion with RIFE v4.6 and shows smooth 60 fps output in a
+click-through overlay on top of the player. Design and measurements: [docs/benchmarks.md](docs/benchmarks.md).
+
+## Status
+
+- ✅ macOS prototype (`sixtyfps_mac`): ScreenCaptureKit capture → Core ML motion (once per source
+  frame, ~17 ms at 480×288 on M1) → Metal warp/blend → overlay at the display rate, paced on a smooth timeline.
+  Verified: 24 fps clip → 60 distinct frames/s with even motion steps.
+- ⚠️ Catalina fallback capture (`--legacy-capture`, CGWindowListCreateImage) compiles and runs, but macOS 15
+  returns stale images from that API, so it must be tested on a real 10.15–12.2 machine. Interpolation on
+  10.15–11 still needs the ncnn motion path (Core ML mlprogram needs macOS 12).
+- ✅ Menu-bar app `60FPS.app` (Qt 5.15): window picker, interpolation toggle (menu or ⌃⌥F from anywhere),
+  motion-quality presets, live status (source → output fps, motion time), settings remembered.
+- ✅ Unsigned Mac installer: `tools/package_mac.sh` → `dist/60FPS-<version>-mac-<arch>.dmg` (see below).
+- ⏳ Not started: Windows port and installer; signed/notarized Mac release; Catalina/Intel-compatible Qt build.
+
+## Build (macOS)
+
+Dependencies are described in [third_party/README.md](third_party/README.md).
+
+```bash
+brew install qt@5   # dev only: Homebrew's Qt runs on this Mac's macOS; release builds need a 10.15-targeted Qt 5.15
+cmake -S . -B build -DCMAKE_PREFIX_PATH=/opt/homebrew/opt/qt@5 && cmake --build build -j8
+open build/60FPS.app
+```
+
+`60FPS.app` lives in the menu bar (the "60" badge). Choose **Choose Window…**, pick the player, and toggle with
+**⌃⌥F**. The first launch asks for Screen Recording access. Unsigned dev builds may ask again after each rebuild,
+because macOS ties the permission to the code signature.
+
+## Mac installer (.dmg)
+
+```bash
+cmake --build build --target SixtyFPS && tools/package_mac.sh
+```
+
+This makes `dist/60FPS-<version>-mac-<arch>.dmg`. Open it and drag 60FPS into Applications. The app has an
+ad-hoc signature only, so on first launch right-click it and choose **Open** (or allow it in System Settings ›
+Privacy & Security). After that, grant Screen Recording.
+
+Current limits:
+- The DMG runs only on the architecture and macOS version that the bundled Qt was built for. Homebrew's
+  Qt means Apple Silicon on this Mac's OS.
+- Catalina/Intel builds need a universal Qt 5.15 built with a 10.15 target, passed as `QT_DIR=… tools/package_mac.sh`.
+- A Gatekeeper-clean release needs `SIGN_ID="Developer ID Application: …"`, then notarization
+  (`xcrun notarytool submit … --wait` and `xcrun stapler staple`).
+
+## Command-line tool
+
+Give the app that launches it (Terminal, or Claude) **Screen Recording** permission first.
+
+```bash
+build/sixtyfps_mac --list                 # find the player window
+build/sixtyfps_mac --app "QuickTime"      # interpolate the largest QuickTime window
+```
+
+While it's running, type `i` + Enter to toggle interpolation on and off (A/B compare), and `q` + Enter to quit.
+Options:
+- `--window ID`
+- `--flow 640x384|480x288`: motion resolution; the default is picked from the window size
+- `--no-interp`: start in passthrough
+- `--legacy-capture`
+- `--capturable`: lets screenshots include the overlay
+- `--dump DIR`: saves 12 output frames for inspection
+
+The overlay hides itself whenever another window overlaps the player, the player is minimised, or it's on
+another Space. It never paints over other apps.
+
+## Regenerating the Core ML models
+
+```bash
+python3 -m venv tools/.venv && tools/.venv/bin/pip install torch==2.7.0 coremltools numpy pillow
+tools/.venv/bin/python tools/ncnn2coreml.py models/rife-v4.6 --flow-only --size 640x360 --out models/coreml
+```
+
+## App icon
+
+`assets/icon/` holds the icon: `icon_1024.png` (master), `60FPS.icns` (bundled into `60FPS.app`) and `60FPS.ico`
+(for the Windows build). They're drawn from geometry by `tools/make_icon.py`; rerun it after changing the design.

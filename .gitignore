@@ -1,0 +1,17 @@
+# Build outputs
+/build*/
+/dist/
+*.dmg
+
+# Local tools / caches
+/tools/.venv/
+__pycache__/
+.DS_Store
+/.claude/
+
+# Third-party sources and builds are fetched/built per third_party/README.md
+/third_party/*
+!/third_party/README.md
+
+# Large generated test media (regenerate with ffmpeg, see docs/benchmarks.md)
+/testdata/*.mp4
