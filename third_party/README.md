@@ -46,5 +46,7 @@ The project's own CMakeLists applies this workaround automatically.
 
 ## Windows (x64, 10 1903+)
 
-Same ncnn tag, built with Visual Studio 2022 and `-DNCNN_VULKAN=ON`, installed to `third_party/ncnn-win`.
-The GPU vendor's driver provides the Vulkan runtime, so there's nothing to bundle.
+The official ncnn release `ncnn-20261020-windows-vs2022.zip` (static, Vulkan on): its `x64` folder goes in
+`third_party/ncnn-win`. ncnn loads `vulkan-1.dll` from the GPU driver at runtime, so there's nothing Vulkan-related to bundle.
+The prebuilt uses OpenMP, so `vcomp140.dll` ships next to the exe along with the other VC++ runtime DLLs.
+Qt 5.15.2 msvc2019_64 comes from the official installer (in CI: `jurplel/install-qt-action`).

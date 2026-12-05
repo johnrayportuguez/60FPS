@@ -16,7 +16,10 @@ click-through overlay on top of the player. Design and measurements: [docs/bench
   motion-quality presets, live status (source → output fps, motion time), settings remembered.
 - ✅ Unsigned universal Mac installer (Intel + Apple Silicon, macOS 10.15+): `tools/package_mac.sh` →
   `dist/60FPS-<version>-mac-universal.dmg` (see below).
-- ⏳ In progress: Windows port and installer (branch `windows-port`). Not started: signed/notarized Mac release.
+- 🧪 Windows 10 1903+ / 11 (x64): Windows.Graphics.Capture → ncnn/Vulkan RIFE motion → Direct3D 11 warp/blend in a
+  click-through overlay kept directly above the player. Built and packaged by GitHub Actions
+  (`60FPS-<version>-Setup.exe` + portable zip). **Not yet tested on a real Windows PC.**
+- Not started: signed/notarized Mac release, signed Windows installer.
 
 ## Build (macOS)
 
@@ -50,6 +53,19 @@ Current limits:
   (the Core ML model needs macOS 12).
 - A Gatekeeper-clean release needs `SIGN_ID="Developer ID Application: …"`, then notarization
   (`xcrun notarytool submit … --wait` and `xcrun stapler staple`).
+
+## Windows installer
+
+Every push builds the Windows app on GitHub Actions ([.github/workflows/windows.yml](.github/workflows/windows.yml)).
+Download **60FPS-windows** from the run's Artifacts. It contains `60FPS-<version>-Setup.exe` (Inno Setup,
+per-user install, no admin needed) and a portable zip.
+
+To build it on a Windows PC, install Visual Studio 2022, Qt 5.15 (msvc2019_64) and Inno Setup 6. Unpack
+`ncnn-20261020-windows-vs2022.zip`'s `x64` folder to `third_party/ncnn-win`, then follow the workflow's steps.
+
+The app sits in the system tray. Pick **Choose Window…** and toggle interpolation with **Ctrl+Alt+F**. It needs a
+GPU with a Vulkan driver (any current NVIDIA, AMD or Intel driver).
+The installer isn't code-signed yet, so Windows SmartScreen will warn on first run. Choose **More info › Run anyway**.
 
 ## Command-line tool
 
