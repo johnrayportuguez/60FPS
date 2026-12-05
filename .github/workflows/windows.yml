@@ -51,6 +51,9 @@ jobs:
           $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath
           $crt = Get-ChildItem "$vs/VC/Redist/MSVC/*/x64/Microsoft.VC14*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
           Copy-Item "$crt/*.dll" $out
+          # OpenMP runtime (vcomp140.dll): the ncnn prebuilt uses it.
+          $omp = Get-ChildItem "$vs/VC/Redist/MSVC/*/x64/Microsoft.VC14*.OpenMP" -Directory | Sort-Object FullName | Select-Object -Last 1
+          Copy-Item "$omp/*.dll" $out
           Get-ChildItem -Recurse $out | Select-Object -ExpandProperty FullName
 
       - name: Check the exe's DLL dependencies are all bundled or system
@@ -62,6 +65,8 @@ jobs:
           $missing = @()
           foreach ($d in $deps) {
             if (Test-Path "dist/60FPS/$d") { continue }
+            # The build machine has Visual Studio's runtimes in System32; users may not, so these must be bundled.
+            if ($d -match '^(msvcp|vcruntime|vcomp|concrt|vccorlib)\d') { $missing += $d; continue }
             if (Test-Path "$env:SystemRoot/System32/$d") { continue }
             if ($d -like "api-ms-win-*") { continue }
             $missing += $d
