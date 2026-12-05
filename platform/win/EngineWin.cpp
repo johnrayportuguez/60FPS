@@ -17,7 +17,6 @@
 #include <dcomp.h>
 #include <dwmapi.h>
 #include <dxgi1_3.h>
-#include <shellscalingapi.h>
 #include <wrl/client.h>
 
 #include <windows.graphics.capture.interop.h>
@@ -27,7 +26,11 @@
 #include <winrt/Windows.Graphics.DirectX.Direct3D11.h>
 #include <winrt/Windows.Graphics.DirectX.h>
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cmath>
+#include <memory>
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
@@ -172,7 +175,7 @@ static_assert(sizeof(BlendParams) % 16 == 0, "constant buffer size must be a mul
 struct Frame {
     ComPtr<ID3D11Texture2D> tex;
     ComPtr<ID3D11ShaderResourceView> srv;
-    std::vector<float> small; // planar RGB at the motion resolution (empty when not interpolating)
+    std::vector<float> lowres; // planar RGB at the motion resolution (empty when not interpolating)
     double time = 0;
     int w = 0, h = 0;
 };
@@ -379,10 +382,14 @@ public:
         pending_.reset();
         prev_.reset();
         flowNet_.reset();
-        smallRT_.Reset();
-        smallRTV_.Reset();
-        smallStaging_.Reset();
         target_ = nullptr;
+        {
+            // A FrameArrived callback may still be finishing on a capture thread.
+            std::lock_guard<std::mutex> c(ctxM_);
+            smallRT_.Reset();
+            smallRTV_.Reset();
+            smallStaging_.Reset();
+        }
         visible_ = false;
     }
 
@@ -594,11 +601,11 @@ private:
         if (!running_)
             return;
         // Players and browsers sometimes re-present an unchanged frame; skip those.
-        if (prev_ && interp && !prev_->small.empty() && !f->small.empty()) {
+        if (prev_ && interp && !prev_->lowres.empty() && !f->lowres.empty()) {
             double diff = 0;
-            const size_t n = f->small.size();
+            const size_t n = f->lowres.size();
             for (size_t i = 0; i < n; i += 7)
-                diff += std::fabs(f->small[i] - prev_->small[i]);
+                diff += std::fabs(f->lowres[i] - prev_->lowres[i]);
             if (diff / (n / 7.0) < 0.6 / 255.0)
                 return;
         }
@@ -609,7 +616,7 @@ private:
         pair->a = prev_ ? prev_ : f;
         pair->b = f;
         prev_ = f;
-        if (!interp || pair->a->small.empty() || f->small.empty() || pair->a->w != f->w || pair->a->h != f->h) {
+        if (!interp || pair->a->lowres.empty() || f->lowres.empty() || pair->a->w != f->w || pair->a->h != f->h) {
             pair->a = f; // passthrough / first frame / resize: show the newest frame as is
             pair->start = 0;
             ready_.clear();
@@ -625,6 +632,8 @@ private:
     // Render the frame at the motion resolution and read it back as planar RGB float.
     void downscaleLocked(Frame& f)
     {
+        if (!smallRTV_ || !smallStaging_)
+            return;
         BlendParams p{};
         p.texel[0] = 1.0f / fw_;
         p.texel[1] = 1.0f / fh_;
@@ -653,14 +662,14 @@ private:
         if (FAILED(ctx_->Map(smallStaging_.Get(), 0, D3D11_MAP_READ, 0, &map)))
             return;
         const size_t plane = (size_t)fw_ * fh_;
-        f.small.resize(3 * plane);
+        f.lowres.resize(3 * plane);
         for (int y = 0; y < fh_; y++) {
             const uint8_t* row = (const uint8_t*)map.pData + (size_t)y * map.RowPitch;
             for (int x = 0; x < fw_; x++) {
                 const size_t i = (size_t)y * fw_ + x;
-                f.small[i] = row[4 * x + 0] * (1.0f / 255);
-                f.small[plane + i] = row[4 * x + 1] * (1.0f / 255);
-                f.small[2 * plane + i] = row[4 * x + 2] * (1.0f / 255);
+                f.lowres[i] = row[4 * x + 0] * (1.0f / 255);
+                f.lowres[plane + i] = row[4 * x + 1] * (1.0f / 255);
+                f.lowres[2 * plane + i] = row[4 * x + 2] * (1.0f / 255);
             }
         }
         ctx_->Unmap(smallStaging_.Get(), 0);
@@ -681,7 +690,7 @@ private:
                 pending_.reset();
             }
             const double t0 = Now();
-            const bool ok = flowNet_->run(pair->a->small.data(), pair->b->small.data(), flow.data(), mask.data());
+            const bool ok = flowNet_->run(pair->a->lowres.data(), pair->b->lowres.data(), flow.data(), mask.data());
             std::shared_ptr<Flow> fl;
             if (ok) {
                 const size_t plane = (size_t)fw_ * fh_;
@@ -914,15 +923,16 @@ private:
         const bool moved = cur.left != r.left || cur.top != r.top || cur.right - cur.left != w || cur.bottom - cur.top != h;
         if (above != overlayHwnd_ || moved || !IsWindowVisible(overlayHwnd_)) {
             const bool targetTopmost = (GetWindowLongPtrW(t, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
-            HWND insertAfter = above;
-            if (!above || above == overlayHwnd_)
+            UINT flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+            HWND insertAfter = above; // "insert after X" = place directly below X, i.e. just above the target
+            if (above == overlayHwnd_)
+                flags |= SWP_NOZORDER; // already in place; only moving/resizing
+            else if (!above)
                 insertAfter = targetTopmost ? HWND_TOPMOST : HWND_TOP;
             else if (!targetTopmost && (GetWindowLongPtrW(above, GWL_EXSTYLE) & WS_EX_TOPMOST))
                 insertAfter = HWND_TOP; // top of the normal band, still below every topmost window
-            if (above == overlayHwnd_)
-                insertAfter = nullptr;
-            SetWindowPos(overlayHwnd_, insertAfter, r.left, r.top, w, h,
-                         SWP_NOACTIVATE | SWP_SHOWWINDOW | (insertAfter ? 0 : SWP_NOZORDER));
+            // (HWND_TOP is 0, so the z-order decision lives in `flags`, not in insertAfter's value.)
+            SetWindowPos(overlayHwnd_, insertAfter, r.left, r.top, w, h, flags);
         }
         return true;
     }

@@ -2,6 +2,7 @@
 //   sixtyfps_flowtest A.png B.png [out.png]
 // Estimates flow+mask with FlowNet at 480x288, warps/blends the full-resolution frames at t=0.5 on
 // the CPU (same maths as the GPU shaders), and compares with RIFE's own t=0.5 frame (Interpolator).
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
