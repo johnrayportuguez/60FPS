@@ -16,7 +16,10 @@ endif()
 
 if(WIN32)
     # Windows 10 1903 (19H1) is the minimum: Windows.Graphics.Capture CreateForWindow.
-    add_compile_definitions(_WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000007 NOMINMAX WIN32_LEAN_AND_MEAN)
+    add_compile_definitions(_WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A000007 NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+    if(MSVC)
+        add_compile_options(/utf-8 /MP)
+    endif()
 endif()
 
 # Work around a broken Command Line Tools install where an incomplete
@@ -122,12 +125,26 @@ if(APPLE)
                 $<TARGET_FILE_DIR:sixtyfps_mac>/models/coreml)
 endif()
 
+# ---- Windows engine: WGC capture -> ncnn/Vulkan motion -> D3D11 warp/blend in a DirectComposition overlay ----
+if(WIN32)
+    add_library(sixtyfps_engine STATIC
+        platform/win/EngineWin.cpp
+        platform/win/HotkeyWin.cpp)
+    target_include_directories(sixtyfps_engine PUBLIC platform PRIVATE core platform/win)
+    target_compile_options(sixtyfps_engine PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/permissive- /bigobj>)
+    target_link_libraries(sixtyfps_engine PUBLIC sixtyfps_core
+        d3d11 dxgi d3dcompiler dcomp dwmapi windowsapp version user32)
+endif()
+
 # ---- Desktop app (Qt 5.15: the last Qt that supports macOS 10.15 / Windows 10 1809+) ----
 # macOS dev: -DCMAKE_PREFIX_PATH=/opt/homebrew/opt/qt@5  (Homebrew's Qt only runs on the build
 # machine's macOS; release builds need a Qt 5.15 built with deployment target 10.15.)
 find_package(Qt5 5.15 COMPONENTS Widgets QUIET)
-if(Qt5_FOUND AND APPLE)
+if(Qt5_FOUND)
     set(CMAKE_AUTOMOC ON)
+    set(CMAKE_AUTORCC ON)
+endif()
+if(Qt5_FOUND AND APPLE)
     add_executable(SixtyFPS MACOSX_BUNDLE
         app/main.cpp app/TrayApp.cpp app/TrayApp.h app/WindowPicker.cpp app/WindowPicker.h
         assets/icon/60FPS.icns)
@@ -152,6 +169,15 @@ if(Qt5_FOUND AND APPLE)
         COMMAND codesign --force --sign - "-r=designated => identifier \"app.sixtyfps.SixtyFPS\""
                 $<TARGET_BUNDLE_DIR:SixtyFPS>
         VERBATIM)
+elseif(Qt5_FOUND AND WIN32)
+    add_executable(SixtyFPS WIN32
+        app/main.cpp app/TrayApp.cpp app/TrayApp.h app/WindowPicker.cpp app/WindowPicker.h
+        app/app.qrc app/app.rc)
+    target_link_libraries(SixtyFPS PRIVATE sixtyfps_engine Qt5::Widgets)
+    set_target_properties(SixtyFPS PROPERTIES OUTPUT_NAME "60FPS")
+    add_custom_command(TARGET SixtyFPS POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/models/rife-v4.6
+                $<TARGET_FILE_DIR:SixtyFPS>/models/rife-v4.6)
 elseif(NOT Qt5_FOUND)
     message(STATUS "Qt 5.15 not found: skipping the 60FPS desktop app (set CMAKE_PREFIX_PATH to your Qt)")
 endif()

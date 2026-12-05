@@ -1,7 +1,9 @@
 #include "FlowNet.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <mutex>
 
 #include "gpu.h"
@@ -72,9 +74,26 @@ bool FlowNet::init(const std::string& modelDir, int width, int height, std::stri
     net_->register_custom_layer("rife.Warp", CreateWarpLayer);
 
     const std::string param = modelDir + "/flownet.param", bin = modelDir + "/flownet.bin";
-    if (net_->load_param(param.c_str()) != 0)
+    // Open the files ourselves: ncnn's path overloads use fopen, which on Windows can't open
+    // non-ASCII paths (e.g. a user name with accents).
+    auto open = [](const std::string& path) {
+#ifdef _WIN32
+        return _wfopen(std::filesystem::u8path(path).wstring().c_str(), L"rb");
+#else
+        return std::fopen(path.c_str(), "rb");
+#endif
+    };
+    FILE* fp = open(param);
+    const bool paramOk = fp && net_->load_param(fp) == 0;
+    if (fp)
+        std::fclose(fp);
+    if (!paramOk)
         return fail("cannot load " + param);
-    if (net_->load_model(bin.c_str()) != 0)
+    fp = open(bin);
+    const bool binOk = fp && net_->load_model(fp) == 0;
+    if (fp)
+        std::fclose(fp);
+    if (!binOk)
         return fail("cannot load " + bin);
     w_ = width;
     h_ = height;

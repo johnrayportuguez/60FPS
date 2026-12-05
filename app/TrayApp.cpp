@@ -3,6 +3,7 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QDesktopServices>
+#include <QImage>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
@@ -18,10 +19,25 @@ using sixtyfps::MotionQuality;
 
 namespace {
 
-// Monochrome "60" badge. On macOS it's a template image, so the menu bar tints it for
-// light/dark mode. Filled = interpolating, outlined = idle/passthrough.
+// macOS: monochrome "60" badge as a template image, so the menu bar tints it for light/dark mode.
+// Filled = interpolating, outlined = idle/passthrough.
+// Windows: the colour app icon (the taskbar isn't tinted), greyed out when idle.
 QIcon makeIcon(bool active)
 {
+#ifndef Q_OS_MACOS
+    QImage img = QImage(QStringLiteral(":/icon.png"))
+                     .scaled(64, 64, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                     .convertToFormat(QImage::Format_ARGB32);
+    if (!active)
+        for (int y = 0; y < img.height(); y++) {
+            QRgb* row = reinterpret_cast<QRgb*>(img.scanLine(y));
+            for (int x = 0; x < img.width(); x++) {
+                const int g = qGray(row[x]);
+                row[x] = qRgba(g, g, g, qAlpha(row[x]) * 3 / 4);
+            }
+        }
+    return QIcon(QPixmap::fromImage(img));
+#else
     QIcon icon;
     for (int scale : {1, 2}) {
         QPixmap pm(22 * scale, 22 * scale);
@@ -50,10 +66,9 @@ QIcon makeIcon(bool active)
         p.end();
         icon.addPixmap(pm);
     }
-#ifdef Q_OS_MACOS
     icon.setIsMask(true);
-#endif
     return icon;
+#endif
 }
 
 } // namespace
@@ -138,6 +153,11 @@ bool TrayApp::ensurePermission()
 {
     if (sixtyfps::HasCapturePermission())
         return true;
+#ifdef Q_OS_WIN
+    QMessageBox::critical(nullptr, tr("60FPS"),
+                          tr("60FPS needs Windows 10 version 1903 or later to capture the video player's window."));
+    return false;
+#else
     sixtyfps::RequestCapturePermission();
     QMessageBox box;
     box.setIcon(QMessageBox::Information);
@@ -151,6 +171,7 @@ bool TrayApp::ensurePermission()
     if (box.clickedButton() == open)
         QDesktopServices::openUrl(QUrl("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"));
     return false;
+#endif
 }
 
 bool TrayApp::attachToApp(const QString& app)
