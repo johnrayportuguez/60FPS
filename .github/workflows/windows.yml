@@ -1,0 +1,93 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main, windows-port]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2022
+    env:
+      NCNN_VERSION: "20261020"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt 5.15 (Windows 10+, MSVC x64)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "5.15.2"
+          arch: win64_msvc2019_64
+          cache: true
+
+      - name: Fetch ncnn (prebuilt, Vulkan enabled)
+        shell: pwsh
+        run: |
+          $name = "ncnn-$env:NCNN_VERSION-windows-vs2022"
+          Invoke-WebRequest "https://github.com/Tencent/ncnn/releases/download/$env:NCNN_VERSION/$name.zip" -OutFile ncnn.zip
+          Expand-Archive ncnn.zip -DestinationPath $env:RUNNER_TEMP
+          Move-Item "$env:RUNNER_TEMP/$name/x64" third_party/ncnn-win
+          Get-ChildItem third_party/ncnn-win/lib/cmake
+
+      - name: Configure
+        shell: pwsh
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR"
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Deploy (Qt, VC++ runtime, models)
+        shell: pwsh
+        run: |
+          $out = "dist/60FPS"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item build/Release/60FPS.exe $out
+          New-Item -ItemType Directory -Force "$out/models" | Out-Null
+          Copy-Item -Recurse models/rife-v4.6 "$out/models/rife-v4.6"
+          windeployqt --release --no-translations --no-opengl-sw --no-system-d3d-compiler --no-angle `
+            --no-quick-import --no-virtualkeyboard --no-compiler-runtime "$out/60FPS.exe"
+          # VC++ runtime DLLs next to the exe (app-local), so no separate redistributable is needed.
+          $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath
+          $crt = Get-ChildItem "$vs/VC/Redist/MSVC/*/x64/Microsoft.VC14*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          Copy-Item "$crt/*.dll" $out
+          # OpenMP runtime (vcomp140.dll): the ncnn prebuilt uses it.
+          $omp = Get-ChildItem "$vs/VC/Redist/MSVC/*/x64/Microsoft.VC14*.OpenMP" -Directory | Sort-Object FullName | Select-Object -Last 1
+          Copy-Item "$omp/*.dll" $out
+          Get-ChildItem -Recurse $out | Select-Object -ExpandProperty FullName
+
+      - name: Check the exe's DLL dependencies are all bundled or system
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vs/VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe" | Select-Object -Last 1
+          $deps = & $dumpbin /dependents dist/60FPS/60FPS.exe | Where-Object { $_ -match '^\s+\S+\.dll$' } | ForEach-Object { $_.Trim() }
+          $missing = @()
+          foreach ($d in $deps) {
+            if (Test-Path "dist/60FPS/$d") { continue }
+            # The build machine has Visual Studio's runtimes in System32; users may not, so these must be bundled.
+            if ($d -match '^(msvcp|vcruntime|vcomp|concrt|vccorlib)\d') { $missing += $d; continue }
+            if (Test-Path "$env:SystemRoot/System32/$d") { continue }
+            if ($d -like "api-ms-win-*") { continue }
+            $missing += $d
+          }
+          "Dependencies: $($deps -join ', ')"
+          if ($missing) { throw "Not bundled: $($missing -join ', ')" }
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $ver = (Select-String -Path CMakeLists.txt -Pattern 'project\(SixtyFPS VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          & "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" "/DAppVersion=$ver" "/DSourceDir=$PWD\dist\60FPS" "/DOutDir=$PWD\dist" installer/windows/60FPS.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          Compress-Archive dist/60FPS "dist/60FPS-$ver-windows-portable.zip"
+          Get-ChildItem dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 60FPS-windows
+          path: |
+            dist/*-Setup.exe
+            dist/*-portable.zip
+          if-no-files-found: error

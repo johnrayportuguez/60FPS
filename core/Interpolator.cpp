@@ -2,6 +2,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <mutex>
 
 #include "gpu.h"
@@ -58,7 +59,12 @@ bool Interpolator::init(const std::string& modelDir, Quality quality, std::strin
     const bool uhd = quality == Quality::Performance;
     rife_ = std::make_unique<RIFE>(gpuIndex_, /*tta*/ false, /*tta_temporal*/ false, uhd,
                                    /*threads*/ 1, /*rife_v2*/ false, /*rife_v4*/ true);
-    if (rife_->load(modelDir) != 0) {
+#ifdef _WIN32
+    const int loaded = rife_->load(std::filesystem::u8path(modelDir).wstring()); // non-ASCII install paths
+#else
+    const int loaded = rife_->load(modelDir);
+#endif
+    if (loaded != 0) {
         if (error)
             *error = "Failed to load RIFE model from " + modelDir;
         rife_.reset();
